@@ -1210,7 +1210,10 @@ public class DBCopyTablesProcess {
 		throws SQLException {
 
 		return _getPostgreSQLColumnType(
-			resultSet.getInt("COLUMN_SIZE"), resultSet.getInt("DATA_TYPE"),
+			resultSet.getInt("COLUMN_SIZE"),
+			_sourceColumnsType.get(
+				resultSet.getString("TABLE_NAME") + "." +
+					resultSet.getString("COLUMN_NAME")),
 			resultSet.getInt("DECIMAL_DIGITS"));
 	}
 
@@ -1317,6 +1320,36 @@ public class DBCopyTablesProcess {
 					"EXPLAIN_INSTANCE", "EXPLAIN_OBJECT", "EXPLAIN_OPERATOR",
 					"EXPLAIN_PREDICATE", "EXPLAIN_STATEMENT", "EXPLAIN_STREAM",
 					"OBJECT_METRICS");
+
+				try (PreparedStatement preparedStatement =
+						connection.prepareStatement(
+							StringBundler.concat(
+								"select tabname, colname, typename from ",
+								"syscat.columns where tabschema = ? and ",
+								"typename in ('BINARY', 'VARBINARY')"))) {
+
+					preparedStatement.setString(1, connection.getSchema());
+
+					try (ResultSet resultSet =
+							preparedStatement.executeQuery()) {
+
+						while (resultSet.next()) {
+							int dataType = Types.VARBINARY;
+
+							if (Objects.equals(
+									resultSet.getString("typename"),
+									"BINARY")) {
+
+								dataType = Types.BINARY;
+							}
+
+							_sourceColumnsType.put(
+								resultSet.getString("tabname") + "." +
+									resultSet.getString("colname"),
+								dataType);
+						}
+					}
+				}
 			}
 			else if (databaseProductName.equals("Microsoft SQL Server")) {
 				sql = "select name from sys.tables where is_ms_shipped = 1";
