@@ -598,6 +598,30 @@ public class DBCopyTablesProcessTest {
 			ListUtil.toList(
 				dbCopyTablesProcess.getCustomTableAndColumnInfos(),
 				StringUtil::toLowerCase));
+
+		if ((dbType == DBType.MARIADB) || (dbType == DBType.MYSQL)) {
+			tearDown();
+
+			_sourceDB.runSQL(
+				"create table TestTable (uuidColumn VARCHAR(36) default " +
+					"(uuid()))");
+
+			dbCopyTablesProcess = _runDBCopyTablesProcess();
+
+			Assert.assertEquals(
+				Arrays.asList(
+					"custom tables: " + tableName,
+					StringBundler.concat(
+						"custom column ", tableName,
+						".uuidcolumn: source varchar, created as varchar(36)"),
+					StringBundler.concat(
+						"custom column ", tableName,
+						".uuidcolumn: default uuid() was not migrated because ",
+						"error: function uuid() does not exist")),
+				ListUtil.toList(
+					dbCopyTablesProcess.getCustomTableAndColumnInfos(),
+					StringUtil::toLowerCase));
+		}
 	}
 
 	@Test
@@ -1217,9 +1241,21 @@ public class DBCopyTablesProcessTest {
 	}
 
 	private void _testRunWithCustomTables() throws Exception {
+		DBType dbType = _sourceDB.getDBType();
+		String identityColumnSQL = "LONG not null primary key IDENTITY";
+
+		if (dbType == DBType.ORACLE) {
+			identityColumnSQL = "LONG";
+		}
+
+		String defaultColumnValue = RandomTestUtil.randomString();
+
 		_sourceDB.runSQL(
-			"create table TestTable (id INTEGER, charColumn CHAR(10), " +
-				"testColumn VARCHAR(75) not null)");
+			StringBundler.concat(
+				"create table TestTable (id INTEGER, booleanColumn BOOLEAN ",
+				"default TRUE, charColumn CHAR(10), defaultColumn VARCHAR(75) ",
+				"default '", defaultColumnValue, "', identityColumn ",
+				identityColumnSQL, ", testColumn VARCHAR(75) not null)"));
 
 		String[] values = RandomTestUtil.randomStrings(_TABLE_SIZE);
 
@@ -1229,7 +1265,7 @@ public class DBCopyTablesProcessTest {
 
 		_assertColumnType("charColumn", "character varying(10)");
 
-		if (_sourceDB.getDBType() == DBType.ORACLE) {
+		if (dbType == DBType.ORACLE) {
 			_assertColumnType("id", "numeric(30,0)");
 		}
 		else {
@@ -1255,7 +1291,10 @@ public class DBCopyTablesProcessTest {
 			}
 
 			Assert.assertEquals(
-				Arrays.asList("id", "charcolumn", "testcolumn"), columnNames);
+				Arrays.asList(
+					"id", "booleancolumn", "charcolumn", "defaultcolumn",
+					"identitycolumn", "testcolumn"),
+				columnNames);
 		}
 
 		_assertValues(
@@ -1263,6 +1302,47 @@ public class DBCopyTablesProcessTest {
 			Function.identity());
 		_assertValues(
 			"testColumn", Function.identity(), values, Function.identity());
+
+		try (Connection connection = _targetDataSource.getConnection()) {
+			_targetDB.runSQL(
+				connection,
+				StringBundler.concat(
+					"insert into ", _targetTableName, " (id, testColumn) ",
+					"values (", _TABLE_SIZE + 1, ", '",
+					RandomTestUtil.randomString(), "')"));
+		}
+
+		_assertValues(
+			"booleanColumn", value -> true, new Object[_TABLE_SIZE + 1],
+			value -> GetterUtil.getBoolean(String.valueOf(value)));
+		_assertValues(
+			"defaultColumn", value -> defaultColumnValue,
+			new Object[_TABLE_SIZE + 1], Function.identity());
+
+		try (Connection connection = _targetDataSource.getConnection();
+
+			PreparedStatement preparedStatement = connection.prepareStatement(
+				StringBundler.concat(
+					"select identityColumn, (select max(identityColumn) from ",
+					_targetTableName, " where id <= ?) as maxIdentityColumn ",
+					"from ", _targetTableName, " where id = ?"))) {
+
+			preparedStatement.setInt(1, _TABLE_SIZE);
+			preparedStatement.setInt(2, _TABLE_SIZE + 1);
+
+			try (ResultSet resultSet = preparedStatement.executeQuery()) {
+				Assert.assertTrue(resultSet.next());
+
+				if (dbType == DBType.ORACLE) {
+					Assert.assertNull(resultSet.getObject("identityColumn"));
+				}
+				else {
+					Assert.assertEquals(
+						resultSet.getLong("maxIdentityColumn") + 1,
+						resultSet.getLong("identityColumn"));
+				}
+			}
+		}
 	}
 
 	private static final int _TABLE_SIZE = 5000;
