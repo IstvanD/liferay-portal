@@ -8,12 +8,14 @@ package com.liferay.portal.tools.db.migration.importer;
 import com.liferay.petra.string.StringBundler;
 import com.liferay.petra.string.StringPool;
 import com.liferay.portal.kernel.test.TestInfo;
+import com.liferay.portal.kernel.test.util.RandomTestUtil;
 
 import java.io.File;
 
 import java.nio.file.Files;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -38,8 +40,32 @@ public class DBMigrationImportTest {
 	}
 
 	@Test
-	@TestInfo("LPD-109433")
+	@TestInfo({"LPD-109433", "LPD-118479"})
 	public void testInvalidArguments() throws Exception {
+		_testHelp(
+			Arrays.asList(
+				"--path", RandomTestUtil.randomString(), "--source-jdbc-url",
+				"jdbc:mysql+srv://localhost/lportal", "--source-password",
+				RandomTestUtil.randomString(), "--source-user",
+				RandomTestUtil.randomString(), "--target-jdbc-url",
+				"jdbc:mysql://localhost/postgresql_archive",
+				"--target-password", RandomTestUtil.randomString(),
+				"--target-user", RandomTestUtil.randomString()),
+			"Target database must be PostgreSQL.", 2, Collections.emptyList(),
+			"Usage: db_migration_importer <parameters>");
+		_testHelp(
+			Arrays.asList(
+				"--path", RandomTestUtil.randomString(), "--source-jdbc-url",
+				"jdbc:postgresql://localhost/mysql_import", "--source-password",
+				RandomTestUtil.randomString(), "--source-user",
+				RandomTestUtil.randomString(), "--target-jdbc-url",
+				"jdbc:postgresql://localhost/lportal", "--target-password",
+				RandomTestUtil.randomString(), "--target-user",
+				RandomTestUtil.randomString()),
+			"Source database must be DB2, MariaDB, MySQL, Oracle, or SQL " +
+				"Server.",
+			2, Collections.emptyList(),
+			"Usage: db_migration_importer <parameters>");
 		_testHelp(
 			Collections.singletonList("--foo"), "Unrecognized option: --foo", 2,
 			Collections.emptyList(),
