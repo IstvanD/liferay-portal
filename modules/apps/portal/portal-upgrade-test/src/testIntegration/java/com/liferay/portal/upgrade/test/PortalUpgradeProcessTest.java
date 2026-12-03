@@ -11,24 +11,34 @@ import com.liferay.petra.string.StringPool;
 import com.liferay.portal.kernel.dao.db.DB;
 import com.liferay.portal.kernel.dao.db.DBManagerUtil;
 import com.liferay.portal.kernel.dao.jdbc.DataAccess;
+import com.liferay.portal.kernel.json.JSONFactoryUtil;
+import com.liferay.portal.kernel.json.JSONObject;
 import com.liferay.portal.kernel.model.Release;
 import com.liferay.portal.kernel.model.ReleaseConstants;
 import com.liferay.portal.kernel.service.ReleaseLocalService;
 import com.liferay.portal.kernel.test.ReflectionTestUtil;
 import com.liferay.portal.kernel.test.rule.AggregateTestRule;
 import com.liferay.portal.kernel.upgrade.DummyUpgradeProcess;
+import com.liferay.portal.kernel.upgrade.UpgradeException;
+import com.liferay.portal.kernel.upgrade.UpgradeProcessFactory;
 import com.liferay.portal.kernel.upgrade.util.UpgradeVersionTreeMap;
+import com.liferay.portal.kernel.util.FileUtil;
 import com.liferay.portal.kernel.util.ReleaseInfo;
+import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.version.Version;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.upgrade.PortalUpgradeProcess;
+import com.liferay.portal.upgrade.recorder.UpgradeAuditRecorder;
+
+import java.io.File;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.Set;
 
@@ -391,6 +401,71 @@ public class PortalUpgradeProcessTest {
 		try (Connection connection = DataAccess.getConnection()) {
 			Assert.assertTrue(
 				PortalUpgradeProcess.isInCompatibleSchemaVersion(connection));
+		}
+	}
+
+	@Test
+	public void testUpgradeWithFailedUpgradeProcess() throws Exception {
+		UpgradeVersionTreeMap upgradeVersionTreeMap =
+			new UpgradeVersionTreeMap();
+
+		File file = FileUtil.createTempFile("jsonl");
+
+		try (AutoCloseable autoCloseable =
+				ReflectionTestUtil.setFieldValueWithAutoCloseable(
+					PortalUpgradeProcess.class, "_upgradeVersionTreeMap",
+					upgradeVersionTreeMap)) {
+
+			upgradeVersionTreeMap.put(
+				_currentSchemaVersion, new DummyUpgradeProcess());
+
+			Version toSchemaVersion = new Version(
+				_currentSchemaVersion.getMajor() + 1, 0, 0);
+
+			upgradeVersionTreeMap.put(
+				toSchemaVersion, new DummyUpgradeProcess(),
+				UpgradeProcessFactory.runSQL("update NonexistingTable"));
+
+			UpgradeAuditRecorder.start(file);
+
+			PortalUpgradeProcess portalUpgradeProcess =
+				new PortalUpgradeProcess();
+
+			try {
+				portalUpgradeProcess.upgrade();
+
+				Assert.fail();
+			}
+			catch (UpgradeException upgradeException) {
+			}
+
+			String[] lines = StringUtil.splitLines(FileUtil.read(file));
+
+			JSONObject jsonObject = JSONFactoryUtil.createJSONObject(lines[1]);
+
+			Assert.assertEquals(
+				UpgradeProcessFactory.class.getName() + "#runSQL",
+				jsonObject.getString("className"));
+			Assert.assertEquals(
+				PortalUpgradeProcessTest.class.getName(),
+				jsonObject.getString("sourceClassName"));
+
+			JSONObject stepJSONObject = jsonObject.getJSONObject("step");
+
+			Assert.assertEquals(
+				_currentSchemaVersion.toString(),
+				stepJSONObject.getString("fromSchemaVersion"));
+			Assert.assertEquals(1, stepJSONObject.getInt("position"));
+			Assert.assertEquals(
+				toSchemaVersion.toString(),
+				stepJSONObject.getString("toSchemaVersion"));
+
+			Assert.assertEquals(Arrays.toString(lines), 2, lines.length);
+		}
+		finally {
+			UpgradeAuditRecorder.stop();
+
+			file.delete();
 		}
 	}
 
