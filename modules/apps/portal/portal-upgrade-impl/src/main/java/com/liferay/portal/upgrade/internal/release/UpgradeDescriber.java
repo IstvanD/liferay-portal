@@ -6,7 +6,6 @@
 package com.liferay.portal.upgrade.internal.release;
 
 import com.liferay.petra.string.StringBundler;
-import com.liferay.petra.string.StringPool;
 import com.liferay.portal.kernel.dao.db.DB;
 import com.liferay.portal.kernel.dao.db.DBManagerUtil;
 import com.liferay.portal.kernel.dao.db.DBType;
@@ -28,9 +27,7 @@ import com.liferay.portal.upgrade.internal.graph.ReleaseGraphManager;
 import com.liferay.portal.upgrade.internal.registry.UpgradeInfo;
 import com.liferay.portal.upgrade.internal.registry.UpgradeStepRegistry;
 import com.liferay.portal.upgrade.internal.release.util.ReleaseManagerUtil;
-
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
+import com.liferay.portal.upgrade.recorder.UpgradeAuditRecorder;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
@@ -152,28 +149,6 @@ public class UpgradeDescriber {
 		).put(
 			"releaseChanges", JSONUtil.putAll()
 		);
-	}
-
-	private String _getClassName(UpgradeStep upgradeStep) {
-		Class<?> clazz = upgradeStep.getClass();
-
-		if (!clazz.isAnonymousClass()) {
-			return clazz.getName();
-		}
-
-		Method enclosingMethod = clazz.getEnclosingMethod();
-
-		if ((enclosingMethod == null) ||
-			!Modifier.isStatic(enclosingMethod.getModifiers())) {
-
-			return clazz.getName();
-		}
-
-		Class<?> enclosingClass = clazz.getEnclosingClass();
-
-		return StringBundler.concat(
-			enclosingClass.getName(), StringPool.POUND,
-			enclosingMethod.getName());
 	}
 
 	private JSONArray _getEdgesJSONArray(
@@ -336,7 +311,7 @@ public class UpgradeDescriber {
 			UpgradeStep upgradeStep = upgradeSteps.get(index);
 
 			JSONObject jsonObject = JSONUtil.put(
-				"className", _getClassName(upgradeStep)
+				"className", UpgradeAuditRecorder.getClassName(upgradeStep)
 			).put(
 				"operations", _getOperationsJSONArray(upgradeStep)
 			).put(

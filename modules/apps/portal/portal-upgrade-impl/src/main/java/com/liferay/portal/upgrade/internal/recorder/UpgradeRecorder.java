@@ -16,6 +16,8 @@ import com.liferay.portal.kernel.util.PropsValues;
 import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.version.Version;
 import com.liferay.portal.tools.DBUpgrader;
+import com.liferay.portal.upgrade.internal.report.UpgradeReport;
+import com.liferay.portal.upgrade.recorder.UpgradeAuditRecorder;
 import com.liferay.portal.verify.PreupgradeVerifyProcessSuite;
 import com.liferay.portal.verify.VerifyException;
 
@@ -161,10 +163,15 @@ public class UpgradeRecorder {
 			(moduleSchemaVersions, schemaVersion) ->
 				moduleSchemaVersions._setInitial(schemaVersion));
 
+		UpgradeAuditRecorder.start(
+			UpgradeReport.getReportFile("upgrade_audit.jsonl"));
+
 		UpgradeSQLRecorder.start();
 	}
 
 	public void stop() {
+		UpgradeAuditRecorder.stop();
+
 		UpgradeSQLRecorder.stop();
 
 		_filter(_errorMessages);
