@@ -23,6 +23,7 @@ import com.liferay.portal.kernel.util.ClassUtil;
 import com.liferay.portal.kernel.util.ReleaseInfo;
 import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.kernel.version.Version;
+import com.liferay.portal.upgrade.recorder.UpgradeAuditRecorder;
 import com.liferay.portal.upgrade.util.PortalUpgradeProcessRegistry;
 
 import java.sql.Connection;
@@ -404,8 +405,25 @@ public class PortalUpgradeProcess extends UpgradeProcess {
 			List<UpgradeProcess> upgradeProcesses = _upgradeVersionTreeMap.get(
 				pendingSchemaVersion);
 
-			for (UpgradeProcess upgradeProcess : upgradeProcesses) {
-				upgrade(upgradeProcess);
+			for (int i = 0; i < upgradeProcesses.size(); i++) {
+				UpgradeProcess upgradeProcess = upgradeProcesses.get(i);
+
+				try {
+					upgrade(upgradeProcess);
+				}
+				catch (UpgradeException upgradeException) {
+					Version fromSchemaVersion = _upgradeVersionTreeMap.lowerKey(
+						pendingSchemaVersion);
+
+					UpgradeAuditRecorder.recordFailure(
+						ReleaseConstants.DEFAULT_SERVLET_CONTEXT_NAME,
+						fromSchemaVersion.toString(), null, i,
+						upgradeProcess.getSourceStackTraceElement(),
+						upgradeException, pendingSchemaVersion.toString(),
+						upgradeProcess);
+
+					throw upgradeException;
+				}
 			}
 
 			updateSchemaVersion(connection, pendingSchemaVersion);
