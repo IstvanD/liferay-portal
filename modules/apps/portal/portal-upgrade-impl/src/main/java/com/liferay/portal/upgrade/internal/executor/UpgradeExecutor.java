@@ -33,6 +33,7 @@ import com.liferay.portal.upgrade.internal.registry.UpgradeStepRegistry;
 import com.liferay.portal.upgrade.internal.release.ReleasePublisher;
 import com.liferay.portal.upgrade.internal.release.util.ReleaseManagerUtil;
 import com.liferay.portal.upgrade.log.UpgradeLogContext;
+import com.liferay.portal.upgrade.recorder.UpgradeAuditRecorder;
 import com.liferay.portal.upgrade.registry.UpgradeStepRegistrator;
 
 import java.sql.Connection;
@@ -279,8 +280,27 @@ public class UpgradeExecutor {
 			}
 
 			for (UpgradeInfo upgradeInfo : upgradePlan.getUpgradeInfos()) {
-				for (UpgradeStep upgradeStep : upgradeInfo.getUpgradeSteps()) {
-					upgradeStep.upgrade();
+				List<UpgradeStep> upgradeSteps = upgradeInfo.getUpgradeSteps();
+
+				for (int i = 0; i < upgradeSteps.size(); i++) {
+					UpgradeStep upgradeStep = upgradeSteps.get(i);
+
+					try {
+						upgradeStep.upgrade();
+					}
+					catch (Exception exception) {
+						List<StackTraceElement> sourceStackTraceElements =
+							upgradeInfo.getSourceStackTraceElements();
+
+						UpgradeAuditRecorder.recordFailure(
+							bundleSymbolicName,
+							upgradeInfo.getFromSchemaVersionString(), null, i,
+							sourceStackTraceElements.get(i), exception,
+							upgradeInfo.getToSchemaVersionString(),
+							upgradeStep);
+
+						throw exception;
+					}
 				}
 
 				_releaseLocalService.updateRelease(
@@ -353,9 +373,15 @@ public class UpgradeExecutor {
 					bundleSymbolicName);
 
 				if (release == null) {
-					for (UpgradeStep releaseUpgradeStep :
-							upgradeStepRegistry.
-								getReleaseCreationUpgradeSteps()) {
+					List<UpgradeStep> releaseUpgradeSteps =
+						upgradeStepRegistry.getReleaseCreationUpgradeSteps();
+					List<StackTraceElement> sourceStackTraceElements =
+						upgradeStepRegistry.
+							getReleaseCreationSourceStackTraceElements();
+
+					for (int i = 0; i < releaseUpgradeSteps.size(); i++) {
+						UpgradeStep releaseUpgradeStep =
+							releaseUpgradeSteps.get(i);
 
 						try {
 							UpgradeLogContext.setContext(bundleSymbolicName);
@@ -364,6 +390,11 @@ public class UpgradeExecutor {
 						}
 						catch (UpgradeException upgradeException) {
 							_log.error(upgradeException);
+
+							UpgradeAuditRecorder.recordFailure(
+								bundleSymbolicName, null, "releaseCreation", i,
+								sourceStackTraceElements.get(i),
+								upgradeException, null, releaseUpgradeStep);
 						}
 						finally {
 							UpgradeLogContext.clearContext();
