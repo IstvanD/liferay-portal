@@ -165,6 +165,20 @@ public class UpgradeSQLRecorder {
 		};
 	}
 
+	public static FailedSQL getFailedSQL(Throwable throwable) {
+		while (throwable != null) {
+			for (FailedSQL failedSQL : _failedSQLs) {
+				if (failedSQL._sqlException == throwable) {
+					return failedSQL;
+				}
+			}
+
+			throwable = throwable.getCause();
+		}
+
+		return null;
+	}
+
 	public static List<FailedSQL> getFailedSQLs() {
 		return _failedSQLs;
 	}
