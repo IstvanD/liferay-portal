@@ -8,6 +8,8 @@ package com.liferay.portal.upgrade.test;
 import com.liferay.arquillian.extension.junit.bridge.junit.Arquillian;
 import com.liferay.petra.lang.SafeCloseable;
 import com.liferay.petra.string.StringBundler;
+import com.liferay.portal.kernel.json.JSONFactoryUtil;
+import com.liferay.portal.kernel.json.JSONObject;
 import com.liferay.portal.kernel.model.Release;
 import com.liferay.portal.kernel.model.ReleaseConstants;
 import com.liferay.portal.kernel.service.ReleaseLocalService;
@@ -15,16 +17,31 @@ import com.liferay.portal.kernel.test.ReflectionTestUtil;
 import com.liferay.portal.kernel.test.rule.AggregateTestRule;
 import com.liferay.portal.kernel.test.util.PropsValuesTestUtil;
 import com.liferay.portal.kernel.upgrade.DummyUpgradeStep;
+import com.liferay.portal.kernel.upgrade.UpgradeException;
+import com.liferay.portal.kernel.upgrade.UpgradeProcessFactory;
+import com.liferay.portal.kernel.util.DateFormatFactoryUtil;
+import com.liferay.portal.kernel.util.FileUtil;
+import com.liferay.portal.kernel.util.LocaleUtil;
+import com.liferay.portal.kernel.util.PropsValues;
+import com.liferay.portal.kernel.util.StringUtil;
 import com.liferay.portal.test.log.LogCapture;
 import com.liferay.portal.test.log.LoggerTestUtil;
 import com.liferay.portal.test.rule.Inject;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.upgrade.registry.UpgradeStepRegistrator;
 
+import java.io.File;
+
+import java.text.DateFormat;
+
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.apache.logging.log4j.core.Appender;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -118,6 +135,107 @@ public class UpgradeExecutorTest {
 				failedBundleSymbolicNames.contains(bundleSymbolicName));
 		}
 		finally {
+			Release release = _releaseLocalService.fetchRelease(
+				bundleSymbolicName);
+
+			if (release != null) {
+				_releaseLocalService.deleteRelease(release);
+			}
+		}
+	}
+
+	@Test
+	public void testExecuteWithFailedUpgradeStep() throws Exception {
+		Bundle bundle = FrameworkUtil.getBundle(UpgradeExecutorTest.class);
+
+		String bundleSymbolicName = bundle.getSymbolicName();
+
+		Class<?> clazz = _upgradeExecutor.getClass();
+
+		File file = new File(
+			PropsValues.LIFERAY_HOME, "reports/upgrade_audit.jsonl");
+
+		try (SafeCloseable safeCloseable =
+				PropsValuesTestUtil.swapWithSafeCloseable(
+					"UPGRADE_REPORT_ENABLED", false);
+			LogCapture logCapture = LoggerTestUtil.configureLog4JLogger(
+				clazz.getName(), LoggerTestUtil.OFF)) {
+
+			_appender.start();
+
+			try {
+				BundleContext bundleContext = bundle.getBundleContext();
+
+				_serviceRegistration = bundleContext.registerService(
+					UpgradeStepRegistrator.class,
+					upgradeStepRegistry -> {
+						upgradeStepRegistry.register(
+							"0.0.0", "1.0.0", new DummyUpgradeStep(),
+							UpgradeProcessFactory.runSQL(
+								"update NonexistingTable"));
+						upgradeStepRegistry.registerReleaseCreationUpgradeSteps(
+							new DummyUpgradeStep(),
+							() -> {
+								throw new UpgradeException();
+							});
+					},
+					null);
+			}
+			finally {
+				_appender.stop();
+			}
+
+			String[] lines = StringUtil.splitLines(FileUtil.read(file));
+
+			JSONObject jsonObject = JSONFactoryUtil.createJSONObject(lines[1]);
+
+			JSONObject stepJSONObject = jsonObject.getJSONObject("step");
+
+			Assert.assertEquals(
+				"releaseCreation", stepJSONObject.getString("origin"));
+			Assert.assertEquals(1, stepJSONObject.getInt("position"));
+
+			jsonObject = JSONFactoryUtil.createJSONObject(lines[2]);
+
+			Assert.assertEquals(
+				UpgradeProcessFactory.class.getName() + "#runSQL",
+				jsonObject.getString("className"));
+			Assert.assertEquals(
+				UpgradeExecutorTest.class.getName(),
+				jsonObject.getString("sourceClassName"));
+			Assert.assertEquals(
+				"update NonexistingTable;", jsonObject.getString("sql"));
+
+			stepJSONObject = jsonObject.getJSONObject("step");
+
+			Assert.assertEquals(
+				"0.0.0", stepJSONObject.getString("fromSchemaVersion"));
+			Assert.assertEquals(1, stepJSONObject.getInt("position"));
+			Assert.assertEquals(
+				"1.0.0", stepJSONObject.getString("toSchemaVersion"));
+
+			Assert.assertEquals(Arrays.toString(lines), 3, lines.length);
+
+			long lastModified = file.lastModified();
+
+			_appender.start();
+
+			_appender.stop();
+
+			Assert.assertFalse(file.exists());
+
+			DateFormat dateFormat = DateFormatFactoryUtil.getSimpleDateFormat(
+				"yyyyMMdd_HHmmss", LocaleUtil.US, TimeZone.getTimeZone("UTC"));
+
+			file = new File(
+				file.getPath() + "." +
+					dateFormat.format(new Date(lastModified)));
+
+			Assert.assertTrue(file.exists());
+		}
+		finally {
+			file.delete();
+
 			Release release = _releaseLocalService.fetchRelease(
 				bundleSymbolicName);
 
@@ -280,6 +398,9 @@ public class UpgradeExecutorTest {
 			}
 		}
 	}
+
+	@Inject(filter = "appender.name=UpgradeLogAppender")
+	private Appender _appender;
 
 	@Inject
 	private ReleaseLocalService _releaseLocalService;
