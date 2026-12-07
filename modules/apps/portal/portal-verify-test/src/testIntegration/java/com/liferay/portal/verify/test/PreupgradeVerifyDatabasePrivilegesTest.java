@@ -21,14 +21,17 @@ import com.liferay.portal.kernel.security.auth.CompanyThreadLocal;
 import com.liferay.portal.kernel.test.rule.AggregateTestRule;
 import com.liferay.portal.kernel.util.InfrastructureUtil;
 import com.liferay.portal.kernel.util.PropsValues;
-import com.liferay.portal.test.log.LogCapture;
-import com.liferay.portal.test.log.LoggerTestUtil;
+import com.liferay.portal.kernel.util.ProxyUtil;
 import com.liferay.portal.test.rule.LiferayIntegrationTestRule;
 import com.liferay.portal.verify.PreupgradeVerifyDatabasePrivileges;
 import com.liferay.portal.verify.VerifyProcess;
 import com.liferay.portal.verify.test.util.BaseVerifyProcessTestCase;
 
+import java.lang.reflect.InvocationTargetException;
+
 import java.sql.Connection;
+
+import java.util.Objects;
 
 import javax.sql.DataSource;
 
@@ -81,9 +84,6 @@ public class PreupgradeVerifyDatabasePrivilegesTest
 			return;
 		}
 
-		_logCapture = LoggerTestUtil.configureLog4JLogger(
-			"org.quartz", LoggerTestUtil.OFF);
-
 		_createTestUser();
 	}
 
@@ -115,8 +115,6 @@ public class PreupgradeVerifyDatabasePrivilegesTest
 		if (_db.getDBType() == DBType.SQLSERVER) {
 			_db.runSQL("drop login test");
 		}
-
-		_logCapture.close();
 	}
 
 	@Test
@@ -336,7 +334,44 @@ public class PreupgradeVerifyDatabasePrivilegesTest
 			PropsValues.JDBC_DEFAULT_DRIVER_CLASS_NAME,
 			PropsValues.JDBC_DEFAULT_URL, "test", "test", StringPool.BLANK);
 
-		InfrastructureUtil.setDataSource(_testUserDataSource);
+		InfrastructureUtil.setDataSource(
+			(DataSource)ProxyUtil.newProxyInstance(
+				ClassLoader.getSystemClassLoader(),
+				new Class<?>[] {DataSource.class},
+				(proxy, method, args) -> {
+					DataSource dataSource = _testUserDataSource;
+
+					if (_isSchedulerConnection()) {
+						dataSource = _dataSource;
+					}
+
+					try {
+						return method.invoke(dataSource, args);
+					}
+					catch (InvocationTargetException
+								invocationTargetException) {
+
+						throw invocationTargetException.getTargetException();
+					}
+				}));
+	}
+
+	private boolean _isSchedulerConnection() {
+		Thread currentThread = Thread.currentThread();
+
+		StackTraceElement[] stackTraceElements = currentThread.getStackTrace();
+
+		for (StackTraceElement stackTraceElement : stackTraceElements) {
+			if (Objects.equals(
+					stackTraceElement.getClassName(),
+					"com.liferay.portal.scheduler.quartz.internal." +
+						"QuartzConnectionProvider")) {
+
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private void _revokePrivileges(String privilege) throws Exception {
@@ -378,7 +413,6 @@ public class PreupgradeVerifyDatabasePrivilegesTest
 	private static DB _db;
 	private static SafeCloseable _safeCloseable;
 
-	private LogCapture _logCapture;
 	private DataSource _testUserDataSource;
 
 }
